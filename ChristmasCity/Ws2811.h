@@ -1,4 +1,5 @@
 #pragma once
+#include <Arduino.h>   // needed: newer FastLED no longer includes it
 #include <FastLED.h>
 
 
@@ -23,7 +24,6 @@ extern CRGB leds[NUM_LEDS];
 // --------------------
 
 void initLedTimers();
-void updateLeds();
 void setupCity();
 void lightCity();
 void updateCandles(uint8_t i);

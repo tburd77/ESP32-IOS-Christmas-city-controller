@@ -7,6 +7,15 @@
 
 CRGB leds[NUM_LEDS];
 
+// Background LED colour comes from the app's sliders (stored in candleRed/Green/Blue)
+static uint8_t clamp255(int32_t v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+
+static CRGB backgroundColor(uint8_t i) {
+  return CRGB(clamp255(leds_Info[i].candleRed),
+              clamp255(leds_Info[i].candleGreen),
+              leds_Info[i].candleBlue > 255 ? 255 : leds_Info[i].candleBlue);
+}
+
 struct LedTimer {
   uint32_t on_Inteval;     // ms
   uint32_t on_Update;   // millis()
@@ -56,7 +65,7 @@ void setInitialColors() {
       randomFlicker(i);
     }else {
       leds_Info[i].baseBrightness = 10;
-      leds[i] = CRGB(10, 10, 10);
+      leds[i] = backgroundColor(i);
     
     }
   }
@@ -87,10 +96,10 @@ void updateCandles(uint8_t i) {
 }
 
 void randomFlicker(uint8_t i) {
-    uint8_t flicker = random8(
-        leds_Info[i].baseBrightness - 20,
-        leds_Info[i].baseBrightness + 10
-      );
+    int base = leds_Info[i].baseBrightness;
+    uint8_t lo = (base < 20)  ? 0   : base - 20;   // no wrap below 0
+    uint8_t hi = (base > 245) ? 255 : base + 10;   // no wrap above 255
+    uint8_t flicker = random8(lo, hi);
 
       leds[i] = candleColor(flicker);
       leds_Info[i].candleRed = leds[i].r;
@@ -152,9 +161,9 @@ void lightCity() {
 
     }else {
       
-      leds[i] = CRGB(10, 10, 10);
+      leds[i] = backgroundColor(i);
       //leds[i] = CRGB(255, 255, 255);
-      leds_Info[i].baseBrightness = 1;
+      // baseBrightness left as set by setInitialColors() (10), so iOS reads back what it sent
     }
   }
 //  Serial.println("*****************");

@@ -39,8 +39,7 @@ enum RxState {
 
 RxState rxState = RX_IDLE;
 
-static constexpr uint8_t  MAGIC[2] = {0xA5, 0xA5};
-static constexpr uint8_t  PROTOCOL_VERSION = 1;
+static constexpr uint8_t  PROTOCOL_VERSION = 1;   // headerBuf[2]; not checked yet
 static constexpr size_t   HEADER_SIZE = 11;
 static constexpr size_t   MAX_PAYLOAD = 4096;
 
@@ -52,23 +51,15 @@ size_t   bytesReceived = 0;
 uint32_t expectedBytes = 0;
 uint32_t expectedCRC   = 0;
 
-uint32_t crc32_esp(const uint8_t* data, size_t len) {
-  return esp_rom_crc32_le(0, data, len);
+volatile bool uploadPending = false;
+
+void resetRx() {
+  rxState = RX_IDLE;
+  headerBytes = 0;
+  bytesReceived = 0;
+  expectedBytes = 0;
+  expectedCRC = 0;
 }
-
-
-#define MAGIC_0 0xA5
-#define MAGIC_1 0xA5
-#define HEADER_SIZE 11
-
-//uint32_t expectedPayloadBytes = 0;
-
-
-size_t headerBytesReceived = 0;
-uint8_t headerBuffer[HEADER_SIZE];
-
-bool receivingHeader = false;
-
 
 //end crc stuff
 bool deviceConnected = false;
@@ -82,7 +73,6 @@ BLECharacteristic *idChar;
 #define STRUCTS_PER_PACKET 10
 #define TOTAL_PACKETS ((NUM_LEDS + STRUCTS_PER_PACKET - 1) / STRUCTS_PER_PACKET)
 
-bool receivingBinary = false;
 size_t loadedCount;
 
 constexpr size_t TOTAL_STRUCTS = NUM_LEDS;
@@ -94,18 +84,12 @@ static_assert(sizeof(LedsInfo) == 18, "Size mismatch");
 /* ==============================
    Test Timer
    =============================*/
-   bool testActive = false;
+volatile bool testActive = false;
 uint32_t testStartMillis = 0;
-const uint32_t TEST_DURATION_MS = 5 * 1000;
+const uint32_t TEST_DURATION_MS = 30 * 1000;   // auto-ends a test if the app disconnects
 
-struct StoredLed {
-  uint32_t candleBlue;
-  int32_t  candleRed;
-  int32_t  candleGreen;
-};
-
-
-StoredLed storedLED;
+static uint8_t testedLed = 0;
+static CRGB savedColor;
 
 /* ===============================
    Callbacks
@@ -118,6 +102,7 @@ class ServerCallbacks : public BLEServerCallbacks {
   }
   void onDisconnect(BLEServer*) override {
     deviceConnected = false;
+    resetRx();
     Serial.println("iOS disconnected");
     BLEDevice::startAdvertising();
   }
@@ -160,7 +145,7 @@ class DataCallbacks : public BLECharacteristicCallbacks {
         memcpy(&expectedBytes, headerBuf + 3, 4);
         memcpy(&expectedCRC,   headerBuf + 7, 4);
 
-        if (expectedBytes == 0 || expectedBytes > MAX_PAYLOAD) {
+        if (expectedBytes != EXPECTED_BYTES) {
           Serial.println("❌ Invalid size");
           reset();
           return;
@@ -199,19 +184,7 @@ class DataCallbacks : public BLECharacteristicCallbacks {
         }
 //printArray();
         Serial.println("✅ Binary transfer from IOS complete");
-        LedsInfo* infos = (LedsInfo*)rxBuffer;
-
-        Serial.print("Applying ");
-Serial.print(expectedBytes);
-Serial.println(" bytes to leds_Info");
-
-
-        memcpy(leds_Info, infos, expectedBytes);
-        saveLedsInfoArray(leds_Info, NUM_LEDS);
-        Serial.println("After memcpy:");
-
-printArray();
-
+        uploadPending = true;   // applied in loop() by applyPendingUpload()
         reset();
         return;
       }
@@ -220,11 +193,7 @@ printArray();
 
 private:
   void reset() {
-    rxState = RX_IDLE;
-    headerBytes = 0;
-    bytesReceived = 0;
-    expectedBytes = 0;
-    expectedCRC = 0;
+    resetRx();
   }
 };
 
@@ -245,12 +214,14 @@ class TextCallbacks : public BLECharacteristicCallbacks {
 }
 else if (cmd == "send array to ios") {
   sendLedsInfoChunked();
-}else if (cmd.startsWith("test ")) {
+}else if (cmd == "test stop") {
+      if (testActive) testLED(99);   // restore LED, resume normal lighting
+    }else if (cmd.startsWith("test ")) {
       Serial.println("test command");
       String numStr = cmd.substring(5); // after "test "
     int value = numStr.toInt();
 
-    if (value < 0 || value > 255) {
+    if (value < 0 || value >= NUM_LEDS) {
       Serial.println("❌ LED index out of range");
       return;
     }
@@ -258,6 +229,7 @@ else if (cmd == "send array to ios") {
     uint8_t led = (uint8_t)value;
 
     // Start / restart test
+    if (testActive) testLED(99);   // restore previous test LED first
     testLED(led);
     testStartMillis = millis();
     testActive = true;
@@ -271,13 +243,7 @@ else if (cmd == "send array to ios") {
 
 void startBinaryReception() {
 
-  bytesReceived = 0;
-  headerBytesReceived = 0;
-  expectedBytes = 0;
-  expectedCRC = 0;
-
-  receivingBinary = true;
-  receivingHeader = true;
+  resetRx();
 
   Serial.println("🟢 Ready for binary header");
 };
@@ -387,6 +353,7 @@ void bleInit() {
     idChar->setValue("XMASCITY_1");
 
     BLEAdvertisementData adv;
+    adv.setFlags(0x06);   // LE General Discoverable, BR/EDR not supported
     adv.setName(BLE_ADVERTISING_NAME);
 
     uint16_t companyID = 0xFFFF; // test ID
@@ -433,22 +400,31 @@ void testLED(uint8_t led) {
   Serial.println(led);
   
   if (led != 99) {
-      storedLED.candleRed =  leds[led].r;
-      storedLED.candleGreen =  leds[led].g;
-      storedLED.candleBlue =  leds[led].b;
-
-      leds[led].r = 255;
-      leds[led].g = 0;
-      leds[led].b = 0;
+      if (led >= NUM_LEDS) return;
+      testedLed = led;
+      savedColor = leds[led];
+      leds[led] = CRGB(255, 0, 0);
       Serial.println("set led");
   }else {
-      leds[led].r = storedLED.candleRed;
-      leds[led].g = storedLED.candleGreen;
-      leds[led].b = storedLED.candleBlue;
+      leds[testedLed] = savedColor;
       Serial.println("reset led");
       testActive = false;
   }
 
+}
+
+void applyPendingUpload() {
+  if (!uploadPending) return;
+  uploadPending = false;
+
+  Serial.print("Applying ");
+  Serial.print(EXPECTED_BYTES);
+  Serial.println(" bytes to leds_Info");
+
+  memcpy(leds_Info, rxBuffer, EXPECTED_BYTES);
+  saveLedsInfoArray(leds_Info, NUM_LEDS);
+  setInitialColors();          // re-init timers for new houses
+  printArray();
 }
 
 void endTest() {

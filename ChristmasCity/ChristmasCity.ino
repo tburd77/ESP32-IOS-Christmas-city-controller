@@ -20,6 +20,8 @@ void setup() {
 
 void loop() {
 
+  applyPendingUpload();
+
   
     //if (testActive && (millis() - testStartMillis >= TEST_DURATION_MS)) {
     if (testActive) { 

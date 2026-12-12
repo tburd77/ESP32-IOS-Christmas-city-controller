@@ -45,9 +45,9 @@ void loadDefault_LedsInfo() {
         leds_Info[i].house = 0;
          leds_Info[i].baseBrightness = 10;
       
-      leds_Info[i].candleRed = 10;//random(1000);
-      leds_Info[i].candleGreen = 10;//random(1000);
-      leds_Info[i].candleBlue = 10;//random(1000);
+      leds_Info[i].candleRed = 21;     // default background: gray 211 at 10% (matches the app)
+      leds_Info[i].candleGreen = 21;
+      leds_Info[i].candleBlue = 21;
       }
     }
 
